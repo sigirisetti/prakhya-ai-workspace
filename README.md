@@ -10,6 +10,8 @@ Optional local workspace manifest for the multi-repo prakhya.ai platform. It is 
 
 Set `GITHUB_ORG` if the repositories are hosted outside `sigirisetti`. Configure Maven credentials for GitHub Packages before compiling service repositories.
 
+By default repositories are cloned into this directory. Both scripts honour `REPOS_ROOT`; `build-all.sh` additionally falls back to the parent directory when the repositories are checked out as siblings of this workspace (the layout of the `prakhya.ai` umbrella checkout).
+
 ## Build all Java repositories
 
 ```bash
