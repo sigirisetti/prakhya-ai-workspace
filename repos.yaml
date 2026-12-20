@@ -1,0 +1,18 @@
+repositories:
+  - prakhya-ai-platform
+  - prakhya-ai-infra
+  - prakhya-ai-ci
+  - prakhya-ai-service-template
+  - prakhya-ai-api
+  - prakhya-ai-gateway
+  - prakhya-ai-chat-service
+  - prakhya-ai-ingestion-orchestrator
+  - prakhya-ai-document-parser
+  - prakhya-ai-vector-db-api
+  - prakhya-ai-graph-db-api
+  - prakhya-ai-knowledge-graph-api
+  - prakhya-ai-tika-custom
+  - prakhya-ai-sow
+  - prakhya-ai-retrieval-generation
+  - prakhya-ai-ui
+  - prakhya-ai-sql

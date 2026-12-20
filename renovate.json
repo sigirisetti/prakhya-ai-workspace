@@ -1,0 +1,3 @@
+{
+  "extends": ["github>sigirisetti/prakhya-ai-ci:renovate-preset"]
+}
