@@ -19,7 +19,6 @@ SERVICES=(
   prakhya-ai-ingestion-orchestrator
   prakhya-ai-document-parser
   prakhya-ai-vector-db-api
-  prakhya-ai-graph-db-api
   prakhya-ai-knowledge-graph-api
   prakhya-ai-tika-custom
   prakhya-ai-sow
