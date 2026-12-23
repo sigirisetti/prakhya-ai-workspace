@@ -15,16 +15,24 @@ By default repositories are cloned into this directory. The scripts honour `REPO
 ## Build all Java repositories
 
 ```bash
-./build-all.sh
+./prakhya-ai-workspace/build-all.sh            # default: skip test execution
+```
+```bash
+./prakhya-ai-workspace/build-all.sh --run-tests
+```
+```bash
+./prakhya-ai-workspace/build-all.sh --skip-tests
 ```
 
-This installs the platform artifacts locally, then verifies each Java service. The command intentionally skips test execution for a quick compile/build check; run a service’s normal `mvn verify` to execute its tests. Set `PLATFORM_VERSION` to match service POM parent pins after the first platform release. The Python agent, Angular UI, and Liquibase repository have their own workflows and are not included in this Maven build.
+This installs the platform artifacts locally, then verifies each Java service. By default, test execution is skipped for a quick compile/build check. `--run-tests` omits `-DskipTests` and runs the normal test lifecycle across the platform and all listed Java services. Set `PLATFORM_VERSION` to match service POM parent pins after the first platform release. The Python agent, Angular UI, and Liquibase repository have their own workflows and are not included in this Maven build.
 
 ## Build all container images
 
 ```bash
-./build-images.sh local  # default
-./build-images.sh gcp
+./prakhya-ai-workspace/build-images.sh local  # default
+```
+```bash
+./prakhya-ai-workspace/build-images.sh gcp
 ```
 
 Requires JDK 25, Maven 3.9+, Docker with a running daemon, and access to the buildpack builder and Docker base images. The script installs the platform first, skips Maven tests, and builds the Java services, SOW, custom Tika, Python agent, and Angular UI. Spring Boot images use buildpacks; Tika, the agent, and the UI use their Dockerfiles. The service template, SQL migrations, infrastructure, and shared libraries are not deployable service images.
@@ -36,8 +44,10 @@ Local images are tagged `prakhya-ai-api:1.0.0` and so on; GCP images use the pre
 ## Remove local container images
 
 ```bash
-./remove-images.sh --dry-run  # preview matching image tags
-./remove-images.sh
+./prakhya-ai-workspace/remove-images.sh --dry-run  # preview matching image tags
+```
+```bash
+./prakhya-ai-workspace/remove-images.sh
 ```
 
 This removes tagged Prakhya service images from the current Docker daemon, including legacy service names and the project's GCP, AWS, Azure, and GHCR registry tags. It does not remove registry images, untagged images, infrastructure images, or containers. Docker may refuse to remove an image used by a container; remove the dependent container and rerun the script. Failures are reported and produce a nonzero exit status.

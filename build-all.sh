@@ -1,6 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+  printf 'Usage: %s [--skip-tests|--run-tests]\n' "${0##*/}"
+}
+
+TEST_MODE="skip"
+for arg in "$@"; do
+  case "$arg" in
+    --skip-tests) TEST_MODE="skip" ;;
+    --run-tests) TEST_MODE="run" ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # Repositories are expected either inside this workspace directory (after clone-all.sh)
 # or as siblings of it (e.g. a prakhya.ai umbrella checkout). Override with REPOS_ROOT.
@@ -25,8 +39,14 @@ SERVICES=(
 )
 
 printf '=== Repositories root: %s ===\n' "$REPOS_ROOT"
-mvn -B -f "$REPOS_ROOT/prakhya-ai-platform/pom.xml" -Plocal -Drevision="$PLATFORM_VERSION" -DskipTests install
+if [[ "$TEST_MODE" == "skip" ]]; then
+  TEST_ARGS=(-DskipTests)
+else
+  TEST_ARGS=()
+fi
+
+mvn -B -f "$REPOS_ROOT/prakhya-ai-platform/pom.xml" -Plocal -Drevision="$PLATFORM_VERSION" "${TEST_ARGS[@]}" install
 for service in "${SERVICES[@]}"; do
   printf '\n=== Building %s ===\n' "$service"
-  mvn -B -f "$REPOS_ROOT/$service/pom.xml" -Plocal -DskipTests verify
+  mvn -B -f "$REPOS_ROOT/$service/pom.xml" -Plocal "${TEST_ARGS[@]}" verify
 done
