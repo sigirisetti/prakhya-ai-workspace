@@ -90,11 +90,17 @@ assert_log "docker [push] [ghcr.io/sigirisetti/prakhya-ai-api:1.0.0-SNAPSHOT]"
 assert_log "docker [push] [ghcr.io/sigirisetti/prakhya-ai-ui:2.0.1]"
 
 build --services ui,agent --load-minikube --tag dev
-assert_lines 4
-assert_log "minikube [image] [load] [ghcr.io/sigirisetti/prakhya-ai-agent:dev]"
+assert_lines 8
+assert_log "docker [save] [ghcr.io/sigirisetti/prakhya-ai-agent:dev]"
+assert_log "docker [load]"
+
+if FAIL_ON=docker-env build --services ui --load-minikube; then
+  printf 'Expected an unreachable minikube to fail the build\n' >&2
+  exit 1
+fi
 
 build --services api --deploy --cloud azure
-assert_log "minikube [image] [load] [ghcr.io/sigirisetti/prakhya-ai-api:1.0.0-SNAPSHOT]"
+assert_log "docker [save] [ghcr.io/sigirisetti/prakhya-ai-api:1.0.0-SNAPSHOT]"
 assert_log "install local --cloud azure"
 assert_log "kubectl [rollout] [restart] [deployment/api]"
 if grep -F -- "[deployment/other]" "$BUILD_LOG" >/dev/null; then

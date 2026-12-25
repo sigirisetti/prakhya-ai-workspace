@@ -79,6 +79,13 @@ pinned_version() {
   printf '%s' "${version:-1.0.0}"
 }
 
+# 'minikube image load' exits 0 without replacing a tag that a container still uses; 'docker load' moves the tag.
+load_minikube() {
+  local node_env
+  node_env="$(minikube docker-env --shell bash)" || fail "Cannot reach minikube's Docker daemon (is it running?)"
+  docker save "$1" | (eval "$node_env" && docker load)
+}
+
 NAMES=() REPOSITORIES=() TYPES=()
 KNOWN=","
 while read -r name repository type; do
@@ -157,7 +164,7 @@ for index in "${!NAMES[@]}"; do
   fi
   docker build -t "$image" "$directory"
   [[ "$PUSH" == false ]] || docker push "$image"
-  [[ "$LOAD_MINIKUBE" == false ]] || minikube image load "$image"
+  [[ "$LOAD_MINIKUBE" == false ]] || load_minikube "$image"
 done
 
 if [[ "$DEPLOY" == true ]]; then
