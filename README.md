@@ -29,17 +29,14 @@ This installs the platform artifacts locally, then verifies each Java service. B
 ## Build all container images
 
 ```bash
-./prakhya-ai-workspace/build-images.sh local  # default
-```
-```bash
-./prakhya-ai-workspace/build-images.sh gcp
+./prakhya-ai-workspace/build-images.sh                          # all images, local Docker daemon
+./prakhya-ai-workspace/build-images.sh --load-minikube          # and load into minikube
+./prakhya-ai-workspace/build-images.sh --services api,ui --tag 1.2.0 --push
 ```
 
-Requires JDK 25, Maven 3.9+, Docker with a running daemon, and access to the buildpack builder and Docker base images. The script installs the platform first, skips Maven tests, and builds the Java services, SOW, custom Tika, Python agent, and Angular UI. Spring Boot images use buildpacks; Tika, the agent, and the UI use their Dockerfiles. The service template, SQL migrations, infrastructure, and shared libraries are not deployable service images.
+Requires JDK 25, Maven 3.9+ and Docker. Images are cloud-neutral and built from each repository's Dockerfile; the services are listed in `services.conf`. Without `--tag`, each image uses the version pinned in the infra umbrella chart. `--push` defaults to `ghcr.io/sigirisetti`. Run with `--help` for all options, and see [local](../prakhya-ai-docs/Deployment/01-Local-Build-and-Deploy.md) and [cloud](../prakhya-ai-docs/Deployment/02-Cloud-Build-and-Deploy.md) deployment.
 
 The graph database API is a platform library hosted by the knowledge-graph service; it has no separate image.
-
-Local images are tagged `prakhya-ai-api:1.0.0` and so on; GCP images use the prefix `us-central1-docker.pkg.dev/prakhya-ai/prakhya-ai/`. Set `IMAGE_TAG` to override `1.0.0`, and `PLATFORM_VERSION` to match the service parent pins. Images are built into the local Docker daemon, not pushed; authenticate and push them separately if needed. The Maven profile controls build settings and image naming here, not the application's runtime Spring profile.
 
 ## Remove local container images
 

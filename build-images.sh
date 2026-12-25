@@ -1,22 +1,54 @@
 #!/usr/bin/env bash
+# Builds one cloud-neutral image per service; the target cloud is chosen at deploy time.
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s [local|gcp]\n' "${0##*/}"
+  cat <<EOF
+Usage: ${0##*/} [options]
+
+  --services a,b     Only build these images ('prakhya-ai-' prefix optional; see services.conf).
+  --tag TAG          Tag for every image (default: the version pinned in the infra umbrella chart).
+  --registry REG     Image name prefix, for example ghcr.io/sigirisetti (default: none).
+  --push             Push images (registry default: ghcr.io/sigirisetti).
+  --load-minikube    Load images into the local minikube cluster.
+  --platforms LIST   For example linux/amd64,linux/arm64 (needs --push and docker buildx).
+  --offline          Run Maven offline. Dependencies and base images must already be cached.
+EOF
 }
 
-if [[ $# -gt 1 ]]; then
-  usage >&2
-  exit 2
-fi
+fail() {
+  printf '%s\n' "$1" >&2
+  exit "${2:-1}"
+}
 
-PROFILE="${1:-local}"
-case "$PROFILE" in
-  local) IMAGE_PREFIX="" ;;
-  gcp) IMAGE_PREFIX="us-central1-docker.pkg.dev/prakhya-ai/prakhya-ai/" ;;
-  -h|--help) usage; exit 0 ;;
-  *) usage >&2; exit 2 ;;
-esac
+SELECTED=""
+TAG="${IMAGE_TAG:-}"
+REGISTRY=""
+PUSH=false
+LOAD_MINIKUBE=false
+PLATFORMS=""
+MVN_ARGS=(-B)
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --services|--tag|--registry|--platforms)
+      [[ -n "${2:-}" && "$2" != --* ]] || fail "$1 requires a value" 2
+      case "$1" in
+        --services) SELECTED="$2" ;;
+        --tag) TAG="$2" ;;
+        --registry) REGISTRY="${2%/}" ;;
+        --platforms) PLATFORMS="$2" ;;
+      esac
+      shift 2 ;;
+    --push) PUSH=true; shift ;;
+    --load-minikube) LOAD_MINIKUBE=true; shift ;;
+    --offline) MVN_ARGS+=(-o); shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+[[ "$PUSH" == false || "$LOAD_MINIKUBE" == false ]] || fail "Use either --push or --load-minikube" 2
+[[ -z "$PLATFORMS" || "$PUSH" == true ]] || fail "--platforms requires --push" 2
+[[ "$PUSH" == false ]] || REGISTRY="${REGISTRY:-ghcr.io/sigirisetti}"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -z "${REPOS_ROOT:-}" ]]; then
@@ -27,58 +59,74 @@ if [[ -z "${REPOS_ROOT:-}" ]]; then
   fi
 fi
 PLATFORM_VERSION="${PLATFORM_VERSION:-1.0.0-SNAPSHOT}"
-IMAGE_TAG="${IMAGE_TAG:-1.0.0}"
+UMBRELLA_CHART="$REPOS_ROOT/prakhya-ai-infra/charts/prakhya-ai-umbrella/Chart.yaml"
 
-SERVICES=(
-  prakhya-ai-api
-  prakhya-ai-gateway
-  prakhya-ai-chat-service
-  prakhya-ai-ingestion-orchestrator
-  prakhya-ai-document-parser
-  prakhya-ai-vector-db-api
-  prakhya-ai-knowledge-graph-api
-  prakhya-ai-sow
-)
-
-for command in mvn docker; do
-  if ! command -v "$command" >/dev/null 2>&1; then
-    printf 'Required command not found: %s\n' "$command" >&2
-    exit 1
+pinned_version() {
+  local version=""
+  if [[ -f "$UMBRELLA_CHART" ]]; then
+    version="$(awk -v wanted="$1" '/^  - name:/ {name=$3} /^    version:/ && name == wanted {print $2}' "$UMBRELLA_CHART")"
   fi
+  printf '%s' "${version:-1.0.0}"
+}
+
+NAMES=() REPOSITORIES=() TYPES=()
+KNOWN=","
+while read -r name repository type; do
+  [[ -n "$name" && "$name" != \#* ]] || continue
+  KNOWN+="$name,"
+  if [[ -n "$SELECTED" ]]; then
+    [[ ",$SELECTED," == *",$name,"* || ",$SELECTED," == *",${name#prakhya-ai-},"* ]] || continue
+  fi
+  NAMES+=("$name")
+  REPOSITORIES+=("$repository")
+  TYPES+=("$type")
+done < "$SCRIPT_DIR/services.conf"
+
+IFS=, read -r -a requested <<< "$SELECTED"
+for name in "${requested[@]}"; do
+  [[ "$KNOWN" == *",$name,"* || "$KNOWN" == *",prakhya-ai-$name,"* ]] || fail "Unknown service: $name" 2
 done
 
-for repository in prakhya-ai-platform "${SERVICES[@]}" prakhya-ai-tika-custom; do
-  if [[ ! -f "$REPOS_ROOT/$repository/pom.xml" ]]; then
-    printf 'Missing Maven project: %s\n' "$REPOS_ROOT/$repository/pom.xml" >&2
-    exit 1
-  fi
+needs_maven=false
+for type in "${TYPES[@]}"; do
+  [[ "$type" != maven ]] || needs_maven=true
 done
 
-for repository in prakhya-ai-tika-custom prakhya-ai-retrieval-generation prakhya-ai-ui; do
-  if [[ ! -f "$REPOS_ROOT/$repository/Dockerfile" ]]; then
-    printf 'Missing Dockerfile: %s\n' "$REPOS_ROOT/$repository/Dockerfile" >&2
-    exit 1
-  fi
+commands=(docker)
+[[ "$needs_maven" == false ]] || commands+=(mvn)
+[[ "$LOAD_MINIKUBE" == false ]] || commands+=(minikube)
+for command in "${commands[@]}"; do
+  command -v "$command" >/dev/null 2>&1 || fail "Required command not found: $command"
 done
 
-printf '=== Installing platform (%s) ===\n' "$PROFILE"
-mvn -B -f "$REPOS_ROOT/prakhya-ai-platform/pom.xml" "-P$PROFILE" \
-  -Drevision="$PLATFORM_VERSION" -DskipTests clean install
+if [[ "$needs_maven" == true && ! -f "$REPOS_ROOT/prakhya-ai-platform/pom.xml" ]]; then
+  fail "Missing Maven project: $REPOS_ROOT/prakhya-ai-platform/pom.xml"
+fi
+for index in "${!NAMES[@]}"; do
+  directory="$REPOS_ROOT/${REPOSITORIES[index]}"
+  [[ -f "$directory/Dockerfile" ]] || fail "Missing Dockerfile: $directory/Dockerfile"
+  [[ "${TYPES[index]}" != maven || -f "$directory/pom.xml" ]] || fail "Missing Maven project: $directory/pom.xml"
+done
 
-for service in "${SERVICES[@]}"; do
-  image="${IMAGE_PREFIX}${service}:${IMAGE_TAG}"
+if [[ "$needs_maven" == true ]]; then
+  printf '=== Installing platform ===\n'
+  mvn "${MVN_ARGS[@]}" -f "$REPOS_ROOT/prakhya-ai-platform/pom.xml" \
+    -Drevision="$PLATFORM_VERSION" -DskipTests clean install
+fi
+
+for index in "${!NAMES[@]}"; do
+  name="${NAMES[index]}"
+  directory="$REPOS_ROOT/${REPOSITORIES[index]}"
+  image="${REGISTRY:+$REGISTRY/}$name:${TAG:-$(pinned_version "$name")}"
   printf '\n=== Building %s ===\n' "$image"
-  mvn -B -f "$REPOS_ROOT/$service/pom.xml" "-P$PROFILE" -DskipTests \
-    -Dspring-boot.build-image.skip=false "-Dspring-boot.build-image.imageName=$image" \
-    clean install spring-boot:build-image
+  if [[ "${TYPES[index]}" == maven ]]; then
+    mvn "${MVN_ARGS[@]}" -f "$directory/pom.xml" -DskipTests clean package
+  fi
+  if [[ -n "$PLATFORMS" ]]; then
+    docker buildx build --platform "$PLATFORMS" -t "$image" --push "$directory"
+    continue
+  fi
+  docker build -t "$image" "$directory"
+  [[ "$PUSH" == false ]] || docker push "$image"
+  [[ "$LOAD_MINIKUBE" == false ]] || minikube image load "$image"
 done
-
-printf '\n=== Building %s ===\n' "${IMAGE_PREFIX}prakhya-ai-tika-custom:${IMAGE_TAG}"
-mvn -B -f "$REPOS_ROOT/prakhya-ai-tika-custom/pom.xml" "-P$PROFILE" -DskipTests clean install
-docker build -t "${IMAGE_PREFIX}prakhya-ai-tika-custom:${IMAGE_TAG}" "$REPOS_ROOT/prakhya-ai-tika-custom"
-
-printf '\n=== Building %s ===\n' "${IMAGE_PREFIX}prakhya-ai-agent:${IMAGE_TAG}"
-docker build -t "${IMAGE_PREFIX}prakhya-ai-agent:${IMAGE_TAG}" "$REPOS_ROOT/prakhya-ai-retrieval-generation"
-
-printf '\n=== Building %s ===\n' "${IMAGE_PREFIX}prakhya-ai-ui:${IMAGE_TAG}"
-docker build -t "${IMAGE_PREFIX}prakhya-ai-ui:${IMAGE_TAG}" "$REPOS_ROOT/prakhya-ai-ui"
