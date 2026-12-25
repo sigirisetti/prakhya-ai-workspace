@@ -15,11 +15,30 @@ printf '%s' "${0##*/}" >> "$BUILD_LOG"
 printf ' [%s]' "$@" >> "$BUILD_LOG"
 printf '\n' >> "$BUILD_LOG"
 if [[ -n "${FAIL_ON:-}" && "$*" == *"$FAIL_ON"* ]]; then exit 1; fi
+if [[ "${0##*/}" == mvn && "$*" == *package* ]]; then
+  # Fake the jar whose name carries ${project.version}.
+  args="$*"
+  pom="${args#*-f }"
+  directory="${pom%%/pom.xml*}"
+  version=1.0.0-SNAPSHOT
+  [[ "$args" != *-Drevision=* ]] || { version="${args#*-Drevision=}"; version="${version%% *}"; }
+  rm -rf "$directory/target"
+  mkdir -p "$directory/target"
+  touch "$directory/target/${directory##*/}-$version.jar"
+fi
+if [[ "${0##*/} $1 $2" == "kubectl get deployments" ]]; then
+  printf 'api ghcr.io/sigirisetti/prakhya-ai-api:1.0.0-SNAPSHOT\nother ghcr.io/sigirisetti/other:1\n'
+fi
 EOF
 cp "$WORK_DIR/bin/mvn" "$WORK_DIR/bin/docker"
 cp "$WORK_DIR/bin/mvn" "$WORK_DIR/bin/minikube"
+cp "$WORK_DIR/bin/mvn" "$WORK_DIR/bin/kubectl"
+cp "$WORK_DIR/bin/mvn" "$WORK_DIR/bin/helm"
 chmod +x "$WORK_DIR/bin/"*
 export PATH="$WORK_DIR/bin:$PATH"
+
+mkdir -p "$REPOS_ROOT/prakhya-ai-infra/scripts/helm"
+printf 'printf "install %%s\\n" "$*" >> "$BUILD_LOG"\n' > "$REPOS_ROOT/prakhya-ai-infra/scripts/helm/install_services.sh"
 
 while read -r name repository type; do
   [[ -n "$name" && "$name" != \#* ]] || continue
@@ -52,21 +71,40 @@ assert_rejected() {
 
 build
 assert_lines 21
-assert_log "docker [build] [-t] [prakhya-ai-api:1.4.0]"
-assert_log "docker [build] [-t] [prakhya-ai-gateway:1.0.0]"
+assert_log "docker [build] [-t] [ghcr.io/sigirisetti/prakhya-ai-api:1.0.0-SNAPSHOT]"
+assert_log "docker [build] [-t] [ghcr.io/sigirisetti/prakhya-ai-ui:2.0.1]"
+
+build --services api --tag 1.4.0
+assert_log "prakhya-ai-api/pom.xml] [-Drevision=1.4.0]"
+assert_log "docker [build] [-t] [ghcr.io/sigirisetti/prakhya-ai-api:1.4.0]"
+
+build --services api --tag dev
+if grep -F -- "-Drevision=dev" "$BUILD_LOG" >/dev/null; then
+  printf 'Non-version tags must not set the Maven revision\n' >&2
+  exit 1
+fi
 
 build --services api,prakhya-ai-ui --push
 assert_lines 6
-assert_log "docker [push] [ghcr.io/sigirisetti/prakhya-ai-api:1.4.0]"
+assert_log "docker [push] [ghcr.io/sigirisetti/prakhya-ai-api:1.0.0-SNAPSHOT]"
 assert_log "docker [push] [ghcr.io/sigirisetti/prakhya-ai-ui:2.0.1]"
 
 build --services ui,agent --load-minikube --tag dev
 assert_lines 4
-assert_log "minikube [image] [load] [prakhya-ai-agent:dev]"
+assert_log "minikube [image] [load] [ghcr.io/sigirisetti/prakhya-ai-agent:dev]"
+
+build --services api --deploy --cloud azure
+assert_log "minikube [image] [load] [ghcr.io/sigirisetti/prakhya-ai-api:1.0.0-SNAPSHOT]"
+assert_log "install local --cloud azure"
+assert_log "kubectl [rollout] [restart] [deployment/api]"
+if grep -F -- "[deployment/other]" "$BUILD_LOG" >/dev/null; then
+  printf 'Only deployments running a built image may be restarted\n' >&2
+  exit 1
+fi
 
 build --services api --offline --registry registry.example/team
 assert_log "mvn [-B] [-o] [-f]"
-assert_log "docker [build] [-t] [registry.example/team/prakhya-ai-api:1.4.0]"
+assert_log "docker [build] [-t] [registry.example/team/prakhya-ai-api:1.0.0-SNAPSHOT]"
 
 build --services ui --push --platforms linux/amd64,linux/arm64
 assert_lines 1
@@ -82,6 +120,9 @@ assert_rejected gcp
 assert_rejected --services nope
 assert_rejected --platforms linux/arm64
 assert_rejected --push --load-minikube
+assert_rejected --push --deploy
+assert_rejected --cloud azure
+assert_rejected --deploy --registry registry.example/team
 rm "$REPOS_ROOT/prakhya-ai-ui/Dockerfile"
 assert_rejected
 printf 'build-images tests passed\n'

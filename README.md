@@ -30,11 +30,11 @@ This installs the platform artifacts locally, then verifies each Java service. B
 
 ```bash
 ./prakhya-ai-workspace/build-images.sh                          # all images, local Docker daemon
-./prakhya-ai-workspace/build-images.sh --load-minikube          # and load into minikube
+./prakhya-ai-workspace/build-images.sh --deploy                 # build, load into minikube and install
 ./prakhya-ai-workspace/build-images.sh --services api,ui --tag 1.2.0 --push
 ```
 
-Requires JDK 25, Maven 3.9+ and Docker. Images are cloud-neutral and built from each repository's Dockerfile; the services are listed in `services.conf`. Without `--tag`, each image uses the version pinned in the infra umbrella chart. `--push` defaults to `ghcr.io/sigirisetti`. Run with `--help` for all options, and see [local](../prakhya-ai-docs/Deployment/01-Local-Build-and-Deploy.md) and [cloud](../prakhya-ai-docs/Deployment/02-Cloud-Build-and-Deploy.md) deployment.
+Requires JDK 25, Maven 3.9+ and Docker. Images are cloud-neutral and built from each repository's Dockerfile, as in CI (`spring-boot:build-image` is disabled); the services are listed in `services.conf`. Images are named `ghcr.io/sigirisetti/<artifactId>:<version>`. Without `--tag`, Java images use `${project.version}`; UI and agent use the version pinned in the infra umbrella chart. Run with `--help` for all options, and see [local](../prakhya-ai-docs/Deployment/01-Local-Build-and-Deploy.md) and [cloud](../prakhya-ai-docs/Deployment/02-Cloud-Build-and-Deploy.md) deployment.
 
 The graph database API is a platform library hosted by the knowledge-graph service; it has no separate image.
 

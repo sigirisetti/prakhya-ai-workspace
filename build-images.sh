@@ -7,10 +7,14 @@ usage() {
 Usage: ${0##*/} [options]
 
   --services a,b     Only build these images ('prakhya-ai-' prefix optional; see services.conf).
-  --tag TAG          Tag for every image (default: the version pinned in the infra umbrella chart).
-  --registry REG     Image name prefix, for example ghcr.io/sigirisetti (default: none).
-  --push             Push images (registry default: ghcr.io/sigirisetti).
+  --tag TAG          Tag for every image (default: the Maven project version; for non-Maven
+                     services, the version pinned in the infra umbrella chart).
+  --registry REG     Image name prefix (default: ghcr.io/sigirisetti).
+  --push             Push images.
   --load-minikube    Load images into the local minikube cluster.
+  --deploy           Load into minikube, then install the services with the 'local' environment.
+                     Infrastructure must already be installed (install_infra.sh).
+  --cloud NAME       With --deploy: emulated provider, aws (default), gcp or azure.
   --platforms LIST   For example linux/amd64,linux/arm64 (needs --push and docker buildx).
   --offline          Run Maven offline. Dependencies and base images must already be cached.
 EOF
@@ -23,32 +27,38 @@ fail() {
 
 SELECTED=""
 TAG="${IMAGE_TAG:-}"
-REGISTRY=""
+REGISTRY="ghcr.io/sigirisetti"
 PUSH=false
 LOAD_MINIKUBE=false
+DEPLOY=false
+CLOUD=""
 PLATFORMS=""
 MVN_ARGS=(-B)
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --services|--tag|--registry|--platforms)
+    --services|--tag|--registry|--platforms|--cloud)
       [[ -n "${2:-}" && "$2" != --* ]] || fail "$1 requires a value" 2
       case "$1" in
         --services) SELECTED="$2" ;;
         --tag) TAG="$2" ;;
         --registry) REGISTRY="${2%/}" ;;
         --platforms) PLATFORMS="$2" ;;
+        --cloud) CLOUD="$2" ;;
       esac
       shift 2 ;;
     --push) PUSH=true; shift ;;
     --load-minikube) LOAD_MINIKUBE=true; shift ;;
+    --deploy) DEPLOY=true; LOAD_MINIKUBE=true; shift ;;
     --offline) MVN_ARGS+=(-o); shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
 done
-[[ "$PUSH" == false || "$LOAD_MINIKUBE" == false ]] || fail "Use either --push or --load-minikube" 2
+[[ "$PUSH" == false || "$LOAD_MINIKUBE" == false ]] || fail "Use either --push or --load-minikube/--deploy" 2
 [[ -z "$PLATFORMS" || "$PUSH" == true ]] || fail "--platforms requires --push" 2
-[[ "$PUSH" == false ]] || REGISTRY="${REGISTRY:-ghcr.io/sigirisetti}"
+[[ -z "$CLOUD" || "$DEPLOY" == true ]] || fail "--cloud requires --deploy" 2
+[[ "$CLOUD" =~ ^(|aws|gcp|azure)$ ]] || fail "--cloud must be aws, gcp or azure" 2
+[[ "$DEPLOY" == false || "$REGISTRY" == ghcr.io/sigirisetti ]] || fail "--deploy uses ghcr.io/sigirisetti; drop --registry" 2
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -z "${REPOS_ROOT:-}" ]]; then
@@ -95,6 +105,9 @@ done
 commands=(docker)
 [[ "$needs_maven" == false ]] || commands+=(mvn)
 [[ "$LOAD_MINIKUBE" == false ]] || commands+=(minikube)
+[[ "$DEPLOY" == false ]] || commands+=(helm kubectl)
+INSTALL_SERVICES="$REPOS_ROOT/prakhya-ai-infra/scripts/helm/install_services.sh"
+[[ "$DEPLOY" == false || -f "$INSTALL_SERVICES" ]] || fail "Missing deploy script: $INSTALL_SERVICES"
 for command in "${commands[@]}"; do
   command -v "$command" >/dev/null 2>&1 || fail "Required command not found: $command"
 done
@@ -114,14 +127,30 @@ if [[ "$needs_maven" == true ]]; then
     -Drevision="$PLATFORM_VERSION" -DskipTests clean install
 fi
 
+BUILT=()
 for index in "${!NAMES[@]}"; do
   name="${NAMES[index]}"
   directory="$REPOS_ROOT/${REPOSITORIES[index]}"
-  image="${REGISTRY:+$REGISTRY/}$name:${TAG:-$(pinned_version "$name")}"
-  printf '\n=== Building %s ===\n' "$image"
+  version="$TAG"
   if [[ "${TYPES[index]}" == maven ]]; then
-    mvn "${MVN_ARGS[@]}" -f "$directory/pom.xml" -DskipTests clean package
+    printf '\n=== Packaging %s ===\n' "$name"
+    # CI sets the release version as the Maven revision; do the same for version-like tags.
+    revision=()
+    [[ ! "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || revision=("-Drevision=$TAG")
+    mvn "${MVN_ARGS[@]}" -f "$directory/pom.xml" "${revision[@]}" -DskipTests clean package
+    if [[ -z "$version" ]]; then
+      # ${project.version}, as recorded in the jar name.
+      for jar in "$directory/target/$name"-[0-9]*.jar; do
+        [[ -f "$jar" ]] || fail "No $name-<version>.jar in $directory/target"
+        version="${jar##*/"$name"-}"
+        version="${version%.jar}"
+      done
+    fi
   fi
+  version="${version:-$(pinned_version "$name")}"
+  image="${REGISTRY:+$REGISTRY/}$name:$version"
+  BUILT+=("$image")
+  printf '\n=== Building %s ===\n' "$image"
   if [[ -n "$PLATFORMS" ]]; then
     docker buildx build --platform "$PLATFORMS" -t "$image" --push "$directory"
     continue
@@ -130,3 +159,19 @@ for index in "${!NAMES[@]}"; do
   [[ "$PUSH" == false ]] || docker push "$image"
   [[ "$LOAD_MINIKUBE" == false ]] || minikube image load "$image"
 done
+
+if [[ "$DEPLOY" == true ]]; then
+  printf '\n=== Deploying to minikube ===\n'
+  deploy_args=(local)
+  [[ -z "$TAG" ]] || deploy_args+=(--tag "$TAG")
+  [[ -z "$CLOUD" ]] || deploy_args+=(--cloud "$CLOUD")
+  REPOS_ROOT="$REPOS_ROOT" bash "$INSTALL_SERVICES" "${deploy_args[@]}"
+  # A rebuilt image can keep its tag, so restart the deployments that run what was just built.
+  while read -r deployment images; do
+    for image in "${BUILT[@]}"; do
+      [[ " $images " != *" $image "* ]] \
+        || kubectl rollout restart "deployment/$deployment" --namespace prakhya-ai
+    done
+  done < <(kubectl get deployments --namespace prakhya-ai \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.template.spec.containers[*].image}{"\n"}{end}')
+fi
