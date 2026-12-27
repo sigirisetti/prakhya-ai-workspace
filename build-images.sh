@@ -25,6 +25,13 @@ fail() {
   exit "${2:-1}"
 }
 
+run() {
+  printf '+' >&2
+  printf ' %q' "$@" >&2
+  printf '\n' >&2
+  "$@"
+}
+
 SELECTED=""
 TAG="${IMAGE_TAG:-}"
 REGISTRY="ghcr.io/sigirisetti"
@@ -83,6 +90,7 @@ pinned_version() {
 load_minikube() {
   local node_env
   node_env="$(minikube docker-env --shell bash)" || fail "Cannot reach minikube's Docker daemon (is it running?)"
+  printf '+ docker save %q | (eval "$(minikube docker-env --shell bash)" && docker load)\n' "$1" >&2
   docker save "$1" | (eval "$node_env" && docker load)
 }
 
@@ -130,7 +138,7 @@ done
 
 if [[ "$needs_maven" == true ]]; then
   printf '=== Installing platform ===\n'
-  mvn "${MVN_ARGS[@]}" -f "$REPOS_ROOT/prakhya-ai-platform/pom.xml" \
+  run mvn "${MVN_ARGS[@]}" -f "$REPOS_ROOT/prakhya-ai-platform/pom.xml" \
     -Drevision="$PLATFORM_VERSION" -DskipTests clean install
 fi
 
@@ -144,7 +152,7 @@ for index in "${!NAMES[@]}"; do
     # CI sets the release version as the Maven revision; do the same for version-like tags.
     revision=()
     [[ ! "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || revision=("-Drevision=$TAG")
-    mvn "${MVN_ARGS[@]}" -f "$directory/pom.xml" "${revision[@]}" -DskipTests clean package
+    run mvn "${MVN_ARGS[@]}" -f "$directory/pom.xml" "${revision[@]}" -DskipTests clean package
     if [[ -z "$version" ]]; then
       # ${project.version}, as recorded in the jar name.
       for jar in "$directory/target/$name"-[0-9]*.jar; do
@@ -159,11 +167,11 @@ for index in "${!NAMES[@]}"; do
   BUILT+=("$image")
   printf '\n=== Building %s ===\n' "$image"
   if [[ -n "$PLATFORMS" ]]; then
-    docker buildx build --platform "$PLATFORMS" -t "$image" --push "$directory"
+    run docker buildx build --platform "$PLATFORMS" -t "$image" --push "$directory"
     continue
   fi
-  docker build -t "$image" "$directory"
-  [[ "$PUSH" == false ]] || docker push "$image"
+  run docker build -t "$image" "$directory"
+  [[ "$PUSH" == false ]] || run docker push "$image"
   [[ "$LOAD_MINIKUBE" == false ]] || load_minikube "$image"
 done
 
@@ -172,12 +180,12 @@ if [[ "$DEPLOY" == true ]]; then
   deploy_args=(local)
   [[ -z "$TAG" ]] || deploy_args+=(--tag "$TAG")
   [[ -z "$CLOUD" ]] || deploy_args+=(--cloud "$CLOUD")
-  REPOS_ROOT="$REPOS_ROOT" bash "$INSTALL_SERVICES" "${deploy_args[@]}"
+  run env REPOS_ROOT="$REPOS_ROOT" bash "$INSTALL_SERVICES" "${deploy_args[@]}"
   # A rebuilt image can keep its tag, so restart the deployments that run what was just built.
   while read -r deployment images; do
     for image in "${BUILT[@]}"; do
       [[ " $images " != *" $image "* ]] \
-        || kubectl rollout restart "deployment/$deployment" --namespace prakhya-ai
+        || run kubectl rollout restart "deployment/$deployment" --namespace prakhya-ai
     done
   done < <(kubectl get deployments --namespace prakhya-ai \
     -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.template.spec.containers[*].image}{"\n"}{end}')
