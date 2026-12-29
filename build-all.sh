@@ -45,8 +45,10 @@ else
   TEST_ARGS=()
 fi
 
-mvn -B -f "$REPOS_ROOT/prakhya-ai-platform/pom.xml" -Plocal -Drevision="$PLATFORM_VERSION" "${TEST_ARGS[@]}" install
+# 'clean' keeps resources that were deleted from the sources (such as retired application-*.yaml
+# profile files) out of the jars.
+mvn -B -f "$REPOS_ROOT/prakhya-ai-platform/pom.xml" -Plocal -Drevision="$PLATFORM_VERSION" "${TEST_ARGS[@]}" clean install
 for service in "${SERVICES[@]}"; do
   printf '\n=== Building %s ===\n' "$service"
-  mvn -B -f "$REPOS_ROOT/$service/pom.xml" -Plocal "${TEST_ARGS[@]}" verify
+  mvn -B -f "$REPOS_ROOT/$service/pom.xml" -Plocal "${TEST_ARGS[@]}" clean verify
 done

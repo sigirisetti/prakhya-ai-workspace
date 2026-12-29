@@ -35,14 +35,14 @@ assert_log() {
 : > "$BUILD_LOG"
 "$SCRIPT_DIR/../build-all.sh" >/dev/null
 [[ "$(wc -l < "$BUILD_LOG")" -eq 10 ]]
-assert_log "prakhya-ai-platform/pom.xml] [-Plocal] [-Drevision=1.0.0-SNAPSHOT] [-DskipTests] [install]"
-assert_log "prakhya-ai-sow/pom.xml] [-Plocal] [-DskipTests] [verify]"
+assert_log "prakhya-ai-platform/pom.xml] [-Plocal] [-Drevision=1.0.0-SNAPSHOT] [-DskipTests] [clean] [install]"
+assert_log "prakhya-ai-sow/pom.xml] [-Plocal] [-DskipTests] [clean] [verify]"
 
 : > "$BUILD_LOG"
 "$SCRIPT_DIR/../build-all.sh" --run-tests >/dev/null
 [[ "$(wc -l < "$BUILD_LOG")" -eq 10 ]]
-assert_log "prakhya-ai-platform/pom.xml] [-Plocal] [-Drevision=1.0.0-SNAPSHOT] [install]"
-assert_log "prakhya-ai-sow/pom.xml] [-Plocal] [verify]"
+assert_log "prakhya-ai-platform/pom.xml] [-Plocal] [-Drevision=1.0.0-SNAPSHOT] [clean] [install]"
+assert_log "prakhya-ai-sow/pom.xml] [-Plocal] [clean] [verify]"
 if grep -F -- '-DskipTests' "$BUILD_LOG" >/dev/null; then
   printf 'Run-tests mode unexpectedly skipped tests\n' >&2
   exit 1

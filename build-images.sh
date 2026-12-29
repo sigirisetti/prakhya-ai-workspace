@@ -14,7 +14,8 @@ Usage: ${0##*/} [options]
   --load-minikube    Load images into the local minikube cluster.
   --deploy           Load into minikube, then install the services with the 'local' environment.
                      Infrastructure must already be installed (install_infra.sh).
-  --cloud NAME       With --deploy: emulated provider, aws (default), gcp or azure.
+                     With --services: only roll out those services' deployments, without Helm.
+  --cloud NAME       With --deploy (all services): emulated provider, aws (default), gcp or azure.
   --platforms LIST   For example linux/amd64,linux/arm64 (needs --push and docker buildx).
   --offline          Run Maven offline. Dependencies and base images must already be cached.
 EOF
@@ -64,6 +65,7 @@ done
 [[ "$PUSH" == false || "$LOAD_MINIKUBE" == false ]] || fail "Use either --push or --load-minikube/--deploy" 2
 [[ -z "$PLATFORMS" || "$PUSH" == true ]] || fail "--platforms requires --push" 2
 [[ -z "$CLOUD" || "$DEPLOY" == true ]] || fail "--cloud requires --deploy" 2
+[[ -z "$CLOUD" || -z "$SELECTED" ]] || fail "--cloud applies to a full deployment; drop --services" 2
 [[ "$CLOUD" =~ ^(|aws|gcp|azure)$ ]] || fail "--cloud must be aws, gcp or azure" 2
 [[ "$DEPLOY" == false || "$REGISTRY" == ghcr.io/sigirisetti ]] || fail "--deploy uses ghcr.io/sigirisetti; drop --registry" 2
 
@@ -120,9 +122,12 @@ done
 commands=(docker)
 [[ "$needs_maven" == false ]] || commands+=(mvn)
 [[ "$LOAD_MINIKUBE" == false ]] || commands+=(minikube)
-[[ "$DEPLOY" == false ]] || commands+=(helm kubectl)
+[[ "$DEPLOY" == false ]] || commands+=(kubectl)
 INSTALL_SERVICES="$REPOS_ROOT/prakhya-ai-infra/scripts/helm/install_services.sh"
-[[ "$DEPLOY" == false || -f "$INSTALL_SERVICES" ]] || fail "Missing deploy script: $INSTALL_SERVICES"
+if [[ "$DEPLOY" == true && -z "$SELECTED" ]]; then
+  commands+=(helm)
+  [[ -f "$INSTALL_SERVICES" ]] || fail "Missing deploy script: $INSTALL_SERVICES"
+fi
 for command in "${commands[@]}"; do
   command -v "$command" >/dev/null 2>&1 || fail "Required command not found: $command"
 done
@@ -177,16 +182,36 @@ done
 
 if [[ "$DEPLOY" == true ]]; then
   printf '\n=== Deploying to minikube ===\n'
-  deploy_args=(local)
-  [[ -z "$TAG" ]] || deploy_args+=(--tag "$TAG")
-  [[ -z "$CLOUD" ]] || deploy_args+=(--cloud "$CLOUD")
-  run env REPOS_ROOT="$REPOS_ROOT" bash "$INSTALL_SERVICES" "${deploy_args[@]}"
-  # A rebuilt image can keep its tag, so restart the deployments that run what was just built.
-  while read -r deployment images; do
-    for image in "${BUILT[@]}"; do
-      [[ " $images " != *" $image "* ]] \
-        || run kubectl rollout restart "deployment/$deployment" --namespace prakhya-ai
-    done
-  done < <(kubectl get deployments --namespace prakhya-ai \
-    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.template.spec.containers[*].image}{"\n"}{end}')
+  if [[ -z "$SELECTED" ]]; then
+    deploy_args=(local)
+    [[ -z "$TAG" ]] || deploy_args+=(--tag "$TAG")
+    [[ -z "$CLOUD" ]] || deploy_args+=(--cloud "$CLOUD")
+    run env REPOS_ROOT="$REPOS_ROOT" bash "$INSTALL_SERVICES" "${deploy_args[@]}"
+  fi
+
+  # Helm cannot upgrade one subchart, so selected services only get their deployments rolled out.
+  # A rebuilt image can keep its tag, which needs a restart.
+  deployments="$(kubectl get deployments --namespace prakhya-ai \
+    -o jsonpath='{range .items[*]}{.metadata.name}{range .spec.template.spec.containers[*]}{" "}{.name}{"="}{.image}{end}{"\n"}{end}')"
+  missing=""
+  for image in "${BUILT[@]}"; do
+    found=false
+    while read -r deployment containers; do
+      for container in $containers; do
+        current="${container#*=}"
+        [[ "${current%:*}" == "${image%:*}" ]] || continue
+        found=true
+        if [[ "$current" != "$image" ]]; then
+          run kubectl set image "deployment/$deployment" "${container%%=*}=$image" --namespace prakhya-ai
+        else
+          run kubectl rollout restart "deployment/$deployment" --namespace prakhya-ai
+        fi
+        [[ -z "$SELECTED" ]] \
+          || run kubectl rollout status "deployment/$deployment" --namespace prakhya-ai --timeout 10m
+      done
+    done <<< "$deployments"
+    [[ "$found" == true ]] || missing+=" $image"
+  done
+  [[ -z "$SELECTED" || -z "$missing" ]] \
+    || fail "No deployment runs:$missing. Install the services first: build-images.sh --deploy"
 fi

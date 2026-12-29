@@ -24,7 +24,7 @@ By default repositories are cloned into this directory. The scripts honour `REPO
 ./prakhya-ai-workspace/build-all.sh --skip-tests
 ```
 
-This installs the platform artifacts locally, then verifies each Java service. By default, test execution is skipped for a quick compile/build check. `--run-tests` omits `-DskipTests` and runs the normal test lifecycle across the platform and all listed Java services. Set `PLATFORM_VERSION` to match service POM parent pins after the first platform release. The Python agent, Angular UI, and Liquibase repository have their own workflows and are not included in this Maven build.
+This installs the platform artifacts locally, then verifies each Java service, always from a clean `target/` directory. By default, test execution is skipped for a quick compile/build check. `--run-tests` omits `-DskipTests` and runs the normal test lifecycle across the platform and all listed Java services. Set `PLATFORM_VERSION` to match service POM parent pins after the first platform release. The Python agent, Angular UI, and Liquibase repository have their own workflows and are not included in this Maven build.
 
 ## Build all container images
 

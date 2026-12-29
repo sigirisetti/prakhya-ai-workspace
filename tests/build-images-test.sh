@@ -27,7 +27,7 @@ if [[ "${0##*/}" == mvn && "$*" == *package* ]]; then
   touch "$directory/target/${directory##*/}-$version.jar"
 fi
 if [[ "${0##*/} $1 $2" == "kubectl get deployments" ]]; then
-  printf 'api ghcr.io/sigirisetti/prakhya-ai-api:1.0.0-SNAPSHOT\nother ghcr.io/sigirisetti/other:1\n'
+  printf 'api api=ghcr.io/sigirisetti/prakhya-ai-api:1.0.0-SNAPSHOT\nui ui=ghcr.io/sigirisetti/prakhya-ai-ui:2.0.1 auth-proxy=proxy:1\nother other=ghcr.io/sigirisetti/other:1\n'
 fi
 EOF
 cp "$WORK_DIR/bin/mvn" "$WORK_DIR/bin/docker"
@@ -99,12 +99,28 @@ if FAIL_ON=docker-env build --services ui --load-minikube; then
   exit 1
 fi
 
-build --services api --deploy --cloud azure
-assert_log "docker [save] [ghcr.io/sigirisetti/prakhya-ai-api:1.0.0-SNAPSHOT]"
+assert_no_log() {
+  if grep -F -- "$1" "$BUILD_LOG" >/dev/null; then
+    printf 'Unexpected log entry: %s\n' "$1" >&2
+    exit 1
+  fi
+}
+
+build --deploy --cloud azure
 assert_log "install local --cloud azure"
 assert_log "kubectl [rollout] [restart] [deployment/api]"
-if grep -F -- "[deployment/other]" "$BUILD_LOG" >/dev/null; then
-  printf 'Only deployments running a built image may be restarted\n' >&2
+assert_no_log "[deployment/other]"
+
+build --services ui --deploy
+assert_log "kubectl [rollout] [restart] [deployment/ui]"
+assert_no_log "install local"
+assert_no_log "[deployment/api]"
+
+build --services ui --deploy --tag dev
+assert_log "kubectl [set] [image] [deployment/ui] [ui=ghcr.io/sigirisetti/prakhya-ai-ui:dev]"
+
+if build --services agent --deploy; then
+  printf 'Expected a service without a deployment to fail\n' >&2
   exit 1
 fi
 
@@ -128,6 +144,7 @@ assert_rejected --platforms linux/arm64
 assert_rejected --push --load-minikube
 assert_rejected --push --deploy
 assert_rejected --cloud azure
+assert_rejected --deploy --services api --cloud azure
 assert_rejected --deploy --registry registry.example/team
 rm "$REPOS_ROOT/prakhya-ai-ui/Dockerfile"
 assert_rejected
