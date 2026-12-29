@@ -106,6 +106,14 @@ assert_no_log() {
   fi
 }
 
+build --deploy
+assert_log "install local --cloud gcp"
+assert_log "kubectl [rollout] [restart] [deployment/api]"
+assert_no_log "[deployment/other]"
+
+build --deploy --cloud aws
+assert_log "install local --cloud aws"
+
 build --deploy --cloud azure
 assert_log "install local --cloud azure"
 assert_log "kubectl [rollout] [restart] [deployment/api]"

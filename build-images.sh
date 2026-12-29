@@ -15,7 +15,7 @@ Usage: ${0##*/} [options]
   --deploy           Load into minikube, then install the services with the 'local' environment.
                      Infrastructure must already be installed (install_infra.sh).
                      With --services: only roll out those services' deployments, without Helm.
-  --cloud NAME       With --deploy (all services): emulated provider, aws (default), gcp or azure.
+  --cloud NAME       With --deploy (all services): local provider, gcp (default), aws or azure.
   --platforms LIST   For example linux/amd64,linux/arm64 (needs --push and docker buildx).
   --offline          Run Maven offline. Dependencies and base images must already be cached.
 EOF
@@ -183,9 +183,8 @@ done
 if [[ "$DEPLOY" == true ]]; then
   printf '\n=== Deploying to minikube ===\n'
   if [[ -z "$SELECTED" ]]; then
-    deploy_args=(local)
+    deploy_args=(local --cloud "${CLOUD:-gcp}")
     [[ -z "$TAG" ]] || deploy_args+=(--tag "$TAG")
-    [[ -z "$CLOUD" ]] || deploy_args+=(--cloud "$CLOUD")
     run env REPOS_ROOT="$REPOS_ROOT" bash "$INSTALL_SERVICES" "${deploy_args[@]}"
   fi
 
